@@ -1,4 +1,9 @@
+# If this is a push to candiapl-main, the run is called "Build, test and publish FASTDB images"
+# Otherwise it is called "Run FASTDB Tests"
 name: Run FASTDB Tests
+run-name: >-
+  ${{ github.event_name == 'push' && github.ref == 'refs/heads/candiapl-main' &&
+      'Build, test and publish FASTDB images' || 'Run FASTDB Tests' }}
 
 on:
   push:
@@ -6,7 +11,18 @@ on:
       - main
       - candiapl-main
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled, edited]
   workflow_dispatch:
+    inputs:
+      # optional check-box when manually triggering the workflow
+      use_harbor_images:
+        description: Use the latest tested images published from candiapl-main
+        type: boolean
+        default: false
+
+permissions:
+  actions: read
+  contents: read
 
 jobs:
   tests:
@@ -14,20 +30,24 @@ jobs:
     runs-on: ubuntu-latest
     env:
       DOCKER_ARCHIVE: images.canfar.net/candiapl
-      DOCKER_VERSION: manual-20261113-v2
+      FASTDB_IMAGE_SERVICES: kafka-server postgres mongodb shell webap queryrunner
+      
+      # harbor images will be used either if this was requested when running manually (workflow_dispatch)
+      # or if a label "use-harbor-images" was added to the PR->staging
+      USE_HARBOR_IMAGES: >-
+        ${{ (github.event_name == 'workflow_dispatch' && inputs.use_harbor_images) ||
+            (github.event_name == 'pull_request' && github.base_ref == 'staging' &&
+             github.event.pull_request.head.repo.full_name == github.repository &&
+             contains(github.event.pull_request.labels.*.name, 'use-harbor-images')) }}
+
+      # if the workflow was triggered by a push to candiapl-main, also publish the images (after a successfull test run)
+      PUBLISH_IMAGES: ${{ github.event_name == 'push' && github.ref == 'refs/heads/candiapl-main' }}
 
     steps:
       - name: checkout code
         uses: actions/checkout@v4
         with:
           submodules: recursive
-
-      - name: log into Harbor container registry
-        uses: docker/login-action@v3
-        with:
-          registry: images.canfar.net
-          username: ${{ secrets.HARBOR_USERNAME }}
-          password: ${{ secrets.HARBOR_PASSWORD }}
 
       - name: cleanup
         run: |
@@ -43,9 +63,49 @@ jobs:
         with:
           src: /home/runner/work/FASTDB
 
-      - name: pull images
+      # If USE_HARBOR_IMAGES==True, tag=the tag from the most recent successful github actions run from push->candiapl-main
+      # elif push->candial-main,    tag=sha-$GITHUB_SHA
+      # else                        tag=ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT (only used in this workflow)
+      - name: Select image tag
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          docker compose pull kafka-server postgres mongodb mailhog queryrunner shell webap
+          if [[ "$USE_HARBOR_IMAGES" == true ]]; then
+            sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/run-fastdb-tests.yaml/runs" \
+              --method GET -f branch=candiapl-main -f event=push -f status=success \
+              -F per_page=100 \
+              --jq '[.workflow_runs[] | select(.display_title == "Build, test and publish FASTDB images")][0].head_sha // empty')
+            if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+              echo '::error::No successful candiapl-main image publish was found. Run with a local build until the first publish succeeds.'
+              exit 1
+            fi
+            tag="sha-$sha"
+          elif [[ "$PUBLISH_IMAGES" == true ]]; then
+            tag="sha-$GITHUB_SHA"
+          else
+            tag="ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          fi
+          echo "Using FASTDB image tag $tag"
+          echo "DOCKER_VERSION=$tag" >> "$GITHUB_ENV"
+
+      - name: Log into Harbor to pull images
+        if: env.USE_HARBOR_IMAGES == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: images.canfar.net
+          username: ${{ secrets.HARBOR_USERNAME }}
+          password: ${{ secrets.HARBOR_PASSWORD }}
+
+      - name: Pull FASTDB images from Harbor
+        if: env.USE_HARBOR_IMAGES == 'true'
+        run: docker compose pull $FASTDB_IMAGE_SERVICES
+
+      - name: Build FASTDB images
+        if: env.USE_HARBOR_IMAGES != 'true'
+        run: docker compose build $FASTDB_IMAGE_SERVICES
+
+      - name: Pull MailHog
+        run: docker compose pull mailhog
 
       - name: unpack test data
         run: |
@@ -54,9 +114,21 @@ jobs:
 
       - name: run test
         run: |
-          docker compose run --rm runtests
+          docker compose run --rm --pull never runtests
           docker compose down -v
 
       - name: Dump docker logs on failure
         if: failure()
         uses: jwalton/gh-docker-logs@v2
+
+      - name: Log into Harbor to publish images
+        if: env.PUBLISH_IMAGES == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: images.canfar.net
+          username: ${{ secrets.HARBOR_USERNAME }}
+          password: ${{ secrets.HARBOR_PASSWORD }}
+
+      - name: Publish tested images to Harbor
+        if: env.PUBLISH_IMAGES == 'true'
+        run: docker compose push $FASTDB_IMAGE_SERVICES
