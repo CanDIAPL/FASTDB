@@ -1,9 +1,9 @@
-# If this is a push to candiapl-main, the run is called "Build, test and publish FASTDB images"
+# If this is a push to candiapl-main, the run is called "Build images, run FASTDB tests, and publish"
 # Otherwise it is called "Run FASTDB Tests"
 name: Run FASTDB Tests
 run-name: >-
   ${{ github.event_name == 'push' && github.ref == 'refs/heads/candiapl-main' &&
-      'Build, test and publish FASTDB images' || 'Run FASTDB Tests' }}
+      'Build images, run FASTDB tests, and publish' || 'Run FASTDB Tests' }}
 
 on:
   push:
@@ -11,7 +11,7 @@ on:
       - main
       - candiapl-main
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled, edited]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   workflow_dispatch:
     inputs:
       # optional check-box when manually triggering the workflow
@@ -74,7 +74,7 @@ jobs:
             sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/run-fastdb-tests.yaml/runs" \
               --method GET -f branch=candiapl-main -f event=push -f status=success \
               -F per_page=100 \
-              --jq '[.workflow_runs[] | select(.display_title == "Build, test and publish FASTDB images")][0].head_sha // empty')
+              --jq '[.workflow_runs[] | select(.display_title == "Build images, run FASTDB tests, and publish")][0].head_sha // empty')
             if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
               echo '::error::No successful candiapl-main image publish was found. Run with a local build until the first publish succeeds.'
               exit 1
