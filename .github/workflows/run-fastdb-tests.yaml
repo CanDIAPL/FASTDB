@@ -30,6 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       DOCKER_ARCHIVE: images.canfar.net/candiapl
+      FALLBACK_HARBOR_IMAGE_TAG: manual-20261113-v2
       FASTDB_IMAGE_SERVICES: kafka-server postgres mongodb shell webap queryrunner
       
       # harbor images will be used either if this was requested when running manually (workflow_dispatch)
@@ -75,11 +76,12 @@ jobs:
               --method GET -f branch=candiapl-main -f event=push -f status=success \
               -F per_page=100 \
               --jq '[.workflow_runs[] | select(.display_title == "Build images, run FASTDB tests, and publish")][0].head_sha // empty')
-            if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
-              echo '::error::No successful candiapl-main image publish was found. Run with a local build until the first publish succeeds.'
-              exit 1
+            if [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+              tag="sha-$sha"
+            else
+              tag="$FALLBACK_HARBOR_IMAGE_TAG"
+              echo "::notice::No successful candiapl-main image publish was found. Using fallback Harbor image tag $tag."
             fi
-            tag="sha-$sha"
           elif [[ "$PUBLISH_IMAGES" == true ]]; then
             tag="sha-$GITHUB_SHA"
           else
