@@ -1,0 +1,125 @@
+name: Tag FASTDB release images in Harbor
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  actions: read
+  contents: read
+
+# One run at a time for this release
+concurrency:
+  group: harbor-release-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+
+jobs:
+  tag_release_images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      DOCKER_ARCHIVE: images.canfar.net/candiapl
+      DOCKER_VERSION: sha-${{ github.sha }}
+      RELEASE_VERSION: ${{ github.event.release.tag_name }}
+
+    steps:
+
+      # check the release version meets typical expectations for semantic versioning
+      # e.g. vX.Y.Z or vX.Y.Z-string or vX.Y.Z-string.A
+      - name: Validate release version
+        run: |
+          number='(0|[1-9][0-9]*)'
+          identifier="($number|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+          version="^v$number\.$number\.$number(-$identifier(\.$identifier)*)?$"
+          if [[ ! "$RELEASE_VERSION" =~ $version || ${#RELEASE_VERSION} -gt 128 ]]; then
+            echo '::error::Use a release tag such as v0.1.0 or v0.1.0-rc.1. Harbor image tags cannot contain SemVer build metadata.'
+            exit 1
+          fi
+
+      # check if the publish workflow is still running
+      # if so, check every 1 minute for up to 30 minutes for it to successfully finish before proceeding
+      - name: Wait for tested images to be published
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          deadline=$((SECONDS + 1800))
+          while true; do
+            runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/run-fastdb-tests.yaml/runs" \
+              --method GET -f branch=candiapl-main -f event=push -f head_sha="$GITHUB_SHA" \
+              --jq '[.workflow_runs[] | select(.display_title == "Build images, run FASTDB tests, and publish")]')
+
+            successful_run=$(jq -r 'first(.[] | select(.conclusion == "success") | .html_url) // empty' <<< "$runs")
+            if [[ -n "$successful_run" ]]; then
+              echo "Found successful image publish for $GITHUB_SHA at $successful_run"
+              break
+            fi
+
+            if jq -e 'length == 0' <<< "$runs" > /dev/null; then
+              echo "::error::No candiapl-main image publish run was found for $GITHUB_SHA. Rerun this release workflow once the publish is available."
+              exit 1
+            fi
+
+            if jq -e 'all(.[]; .status == "completed")' <<< "$runs" > /dev/null; then
+              latest_run=$(jq -r '.[0].html_url' <<< "$runs")
+              echo "::error::The image publish for $GITHUB_SHA did not succeed. See $latest_run"
+              exit 1
+            fi
+
+            remaining=$((deadline - SECONDS))
+            if (( remaining <= 0 )); then
+              echo "::error::Timed out after 30 minutes waiting for a successful candiapl-main image publish for $GITHUB_SHA."
+              exit 1
+            fi
+            echo "Waiting for a successful candiapl-main image publish for $GITHUB_SHA."
+            sleep "$((remaining < 60 ? remaining : 60))"
+          done
+
+      - name: Check out the release commit
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Log into Harbor
+        uses: docker/login-action@v3
+        with:
+          registry: images.canfar.net
+          username: ${{ secrets.HARBOR_USERNAME }}
+          password: ${{ secrets.HARBOR_PASSWORD }}
+
+      - name: Verify and tag release images
+        run: |
+          services=(kafka-server postgres mongodb shell webap queryrunner)
+          config=$(docker compose config --format json)
+          sources=()
+          targets=()
+
+          # Resolve all six sources and check existing release tags before writing anything.
+          for service in "${services[@]}"; do
+            image=$(jq -er --arg service "$service" '.services[$service].image // error("Missing image for " + $service)' <<< "$config")
+            digest=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$image")
+            if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::Could not resolve a manifest digest for $image."
+              exit 1
+            fi
+            repository="${image%:*}"
+            target="$repository:$RELEASE_VERSION"
+            if existing=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$target" 2>&1); then
+              if [[ "$existing" != "$digest" ]]; then
+                echo "::error::$target already points to a different image digest."
+                exit 1
+              fi
+              echo "$target already points to $digest"
+              continue
+            fi
+            if [[ "$existing" != *'not found'* && "$existing" != *'manifest unknown'* ]]; then
+              echo "::error::Could not check $target. $existing"
+              exit 1
+            fi
+            sources+=("$repository@$digest")
+            targets+=("$target")
+          done
+
+          for index in "${!sources[@]}"; do
+            docker buildx imagetools create --prefer-index=false --tag "${targets[index]}" "${sources[index]}"
+            echo "Tagged ${sources[index]} as ${targets[index]}"
+          done
