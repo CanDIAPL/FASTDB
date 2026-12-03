@@ -1,9 +1,11 @@
-# If this is a push to candiapl-main, the run is called "Build images, run FASTDB tests, and publish"
+# If publish_images=True, the run is called "Build images, run FASTDB tests, and publish" with an tag_prefix added on manual runs
 # Otherwise it is called "Run FASTDB Tests"
 name: Run FASTDB Tests
 run-name: >-
   ${{ github.event_name == 'push' && github.ref == 'refs/heads/candiapl-main' &&
-      'Build images, run FASTDB tests, and publish' || 'Run FASTDB Tests' }}
+      'Build images, run FASTDB tests, and publish' ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish_images &&
+       format('Build images, run FASTDB tests, and publish. MANUAL {0}', inputs.image_tag_prefix)) || 'Run FASTDB Tests' }}
 
 on:
   push:
@@ -13,12 +15,19 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
   workflow_dispatch:
+    # optional inputs when manually triggering the workflow
     inputs:
-      # optional check-box when manually triggering the workflow
       use_harbor_images:
         description: Use the latest tested images published from candiapl-main
         type: boolean
         default: false
+      publish_images:
+        description: Run the full Build, test, and publish images to Harbor pipeline even when not pushing to candiapl-main
+        type: boolean
+        default: false
+      image_tag_prefix:
+        description: Required for manual publishing (example rehearsal.1)
+        type: string
 
 permissions:
   actions: read
@@ -41,8 +50,12 @@ jobs:
              github.event.pull_request.head.repo.full_name == github.repository &&
              contains(github.event.pull_request.labels.*.name, 'use-harbor-images')) }}
 
-      # if the workflow was triggered by a push to candiapl-main, also publish the images (after a successfull test run)
-      PUBLISH_IMAGES: ${{ github.event_name == 'push' && github.ref == 'refs/heads/candiapl-main' }}
+      # If the workflow was triggered by a push to candiapl-main or if publish_images was requested in a manual run,
+      # also publish the images (after the tests succeed )
+      MANUAL_PUBLISH: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_images }}
+      PUBLISH_IMAGES: >-
+        ${{ (github.event_name == 'push' && github.ref == 'refs/heads/candiapl-main') ||
+            (github.event_name == 'workflow_dispatch' && inputs.publish_images) }}
 
     steps:
       - name: checkout code
@@ -64,14 +77,26 @@ jobs:
         with:
           src: /home/runner/work/FASTDB
 
-      # If USE_HARBOR_IMAGES==True, tag=the tag from the most recent successful github actions run from push->candiapl-main
-      # elif push->candial-main,    tag=sha-$GITHUB_SHA
-      # else                        tag=ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT (only used in this workflow)
+      # Manual publish uses <prefix>-sha-<commit>.
+      # Automatic publish from candiapl-main uses sha-<commit>.
+      # Other test runs use ci-<run-id>-<attempt> locally on the runner.
+      # if USE_HARBOR_IMAGES==True, reuse the latest successful candiapl-main publish, or FALLBACK_HARBOR_IMAGE_TAG
       - name: Select image tag
         env:
           GH_TOKEN: ${{ github.token }}
+          IMAGE_TAG_PREFIX: ${{ inputs.image_tag_prefix }}
         run: |
-          if [[ "$USE_HARBOR_IMAGES" == true ]]; then
+          if [[ "$MANUAL_PUBLISH" == true ]]; then
+            if [[ "$USE_HARBOR_IMAGES" == true ]]; then
+              echo '::error::Select either Build, test, and publish images or Use Harbor images.'
+              exit 1
+            fi
+            if [[ ! "$IMAGE_TAG_PREFIX" =~ ^[a-z0-9][a-z0-9._-]{0,82}$ ]]; then
+              echo '::error::Enter an image tag prefix of 1 to 83 characters, starting with a lowercase letter or digit and containing only lowercase letters, digits, periods, underscores, or hyphens.'
+              exit 1
+            fi
+            tag="$IMAGE_TAG_PREFIX-sha-$GITHUB_SHA"
+          elif [[ "$USE_HARBOR_IMAGES" == true ]]; then
             sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/run-fastdb-tests.yaml/runs" \
               --method GET -f branch=candiapl-main -f event=push -f status=success \
               -F per_page=100 \
