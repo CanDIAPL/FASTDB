@@ -5,10 +5,16 @@ description = ""
 readme = "README.md"
 requires-python = ">=3.10"
 authors = [
-    { name = "Flet developer", email = "you@example.com" }
+    { name = "Mohammed Chamma", email = "mchamma@uwo.ca" }
 ]
 dependencies = [
-    "flet>=1.1.3"
+    # "flet>=1.1.3",
+    "flet-charts>=1.1.3",
+    "flet-shadcn-ui>=1.2.0.dev0",
+    "flet[all]==1.2.0.dev0",
+    "matplotlib>=3.10.9",
+    "pycryptodome>=4.7.0",
+    "skyproj>=2.6.2",
 ]
 
 [dependency-groups]
@@ -41,3 +47,6 @@ copyright = "Copyright (C) 2023-2026 by Flet"
 
 [tool.flet.app]
 path = "src"
+
+[tool.uv]
+prerelease = "allow"
