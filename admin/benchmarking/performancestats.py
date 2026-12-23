@@ -112,18 +112,32 @@ def parse_sourceimporter_batch(text, batchlength_s=5*60):
 def parse_sourceimporter_logs(filename):
     """Return overall importer runtime and normalized durations for completed batches."""
     entries = list(_importer_entries(Path(filename).read_text(encoding="utf-8")))
-    total = next(_importer_runtimes(reversed(entries)), None)
+    runtimes = list(_importer_runtimes(entries))
+    total = runtimes[-1] if runtimes else None
     batches = [50000 * batch.duration / batch.sources if batch.sources else 0
                for batch in _importer_batches(entries)]
     return total, batches
 
 
 def _importer_runtimes(entries):
-    """Yield the summary runtime from each completed importer invocation."""
-    for _, message in entries:
+    """Use an explicit runtime when available, or time the invocation from its logs."""
+    start = elapsed = None
+    for timestamp, message in entries:
+        if message.startswith("Importing from ") and message.endswith("*..."):
+            if elapsed is not None:
+                yield elapsed
+                elapsed = None
+            if start is None:
+                start = timestamp
+        elif start is not None and message.startswith("Overall, imported "):
+            elapsed = (timestamp - start).total_seconds()
+            start = None
         match = _IMPORT_TIME.fullmatch(message)
         if match:
             yield float(match[1])
+            start = elapsed = None
+    if elapsed is not None:
+        yield elapsed
 
 
 def plot_run(directory, collection, alert_count=None):
