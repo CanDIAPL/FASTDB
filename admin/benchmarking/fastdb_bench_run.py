@@ -30,7 +30,7 @@ def require(condition, message):
 
 
 def utc_now():
-    return dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z")
+    return dt.datetime.now(dt.UTC).isoformat().replace("+00:00", "Z")
 
 
 def completed_messages(log):

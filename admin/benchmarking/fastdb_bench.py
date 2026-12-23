@@ -91,7 +91,8 @@ def main(argv=None):
     parser.add_argument("--context", default="default", help="Kubernetes context for the FASTDB installation")
     parser.add_argument("--namespace", required=True, help="namespace of the FASTDB installation")
     parser.add_argument("--timeout", type=positive_int, default=1200, help="benchmark timeout in seconds")
-    parser.add_argument("--output-dir", type=Path, default=Path("benchmark-results"), help="parent directory for run results")
+    parser.add_argument("--output-dir", type=Path, default=Path("benchmark-results"),
+                            help="parent directory for run results")
     parser.add_argument("--run-name", help="name for the run directory and report title (default: generated)")
     parser.add_argument("-v", "--verbose", action="store_true",
                         help="show source importer job progress")
@@ -103,7 +104,8 @@ def main(argv=None):
     if args.trim_kafka and not args.controlled_imports:
         parser.error("--trim-kafka requires --controlled-imports")
     if args.run_name is not None and not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?", args.run_name):
-        parser.error("--run-name must be 1–40 lowercase letters, digits, or hyphens and start and end with a letter or digit")
+        parser.error(
+            "--run-name must be 1–40 lowercase letters, digits, or hyphens and start and end with a letter or digit")
     if args.controlled_imports and args.run_name is not None:
         jobs = (args.alerts + args.batch_size - 1) // args.batch_size
         if len(f"source-importer-{args.run_name}-{jobs}") > 63:

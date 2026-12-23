@@ -77,15 +77,15 @@ def clean(manifest, run_id, count, collection, processing_version, broker, start
         require(len(broker_docs) == count and {doc["diasourceid"] for doc in broker_docs} == set(pairs) and
                 all(doc["diaobjectid"] == pairs[doc["diasourceid"]] and doc["brokername"] == broker
                     and doc["topic"] == "lass-topic" and doc.get("msgtime") is not None
-                    and begin <= doc["msgtime"].replace(tzinfo=dt.timezone.utc) <= end
+                    and begin <= doc["msgtime"].replace(tzinfo=dt.UTC) <= end
                     and not (doc.get("prv_diasourceid") or doc.get("prv_diaforcedsourceid"))
                     for doc in broker_docs),
                 "MongoDB broker records do not uniquely match the manifest and publish window.")
         # The import checkpoint must be past these records so a later job skips them.
         watermark, _ = pg.execute("SELECT t FROM diasource_import_time WHERE collection=%(collection)s",
                                   {"collection": collection})
-        require(watermark and watermark[0][0].replace(tzinfo=dt.timezone.utc) >=
-                max(doc["savetime"].replace(tzinfo=dt.timezone.utc) for doc in broker_docs),
+        require(watermark and watermark[0][0].replace(tzinfo=dt.UTC) >=
+                max(doc["savetime"].replace(tzinfo=dt.UTC) for doc in broker_docs),
                 "The importer has not advanced past all benchmark records.")
 
         mongo_targets = [

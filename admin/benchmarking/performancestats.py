@@ -4,7 +4,7 @@ import datetime as dt
 import json
 from pathlib import Path
 import re
-from typing import NamedTuple, Optional
+from typing import NamedTuple
 
 import matplotlib.pyplot as plt
 from matplotlib import ticker
@@ -27,8 +27,8 @@ _WRITE_STEPS = ("inserting ", "upserting ", "committing ", "commiting ",
 
 class ImporterBatch(NamedTuple):
     duration: float
-    sources: Optional[int]
-    write: Optional[float]
+    sources: int | None
+    write: float | None
 
 
 def _consumer_batches(text):
@@ -68,7 +68,7 @@ def _importer_entries(text):
             timestamp = re.sub(r"\.(\d+)", lambda part: "." + part[1][:6].ljust(6, "0"), timestamp, count=1)
             timestamp = dt.datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
             if timestamp.tzinfo is None:
-                timestamp = timestamp.replace(tzinfo=dt.timezone.utc)
+                timestamp = timestamp.replace(tzinfo=dt.UTC)
             yield timestamp, match[2]
 
 
@@ -567,6 +567,7 @@ def hundredktest():
 
     plt.show()
     plt.close()
+
 
 if __name__ == "__main__":
     milliontest()

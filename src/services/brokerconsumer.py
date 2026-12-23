@@ -1029,6 +1029,7 @@ class LassConsumer(BrokerConsumer):
 
 # ======================================================================
 
+
 class AMPELConsumer(BrokerConsumer):
     _brokername = "AMPEL"
 
